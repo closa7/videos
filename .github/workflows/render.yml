@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       guion:
-        description: "Ruta del guion (ej. guiones/guion2.txt). Vacío = el más reciente."
+        description: "Ruta del guion (ej. guiones/reel_maquillaje_lujo.txt). Vacío = el más reciente."
         required: false
         type: string
       voz:
@@ -34,6 +34,11 @@ on:
           - tiny
           - base
           - small
+      keep_clip_audio:
+        description: "Mezclar audio ambiente original de los clips MP4 a bajo volumen"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -44,9 +49,9 @@ concurrency:
 
 jobs:
   render:
-    name: Generar video_final.mp4
+    name: Generar video_final.mp4 (Solo MP4)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
 
     steps:
       - name: Descargar repositorio
@@ -59,15 +64,10 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Configurar Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
-      - name: Instalar FFmpeg, fuentes y utilidades del sistema
+      - name: Instalar FFmpeg y fuentes del sistema
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core unzip
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
 
       - name: Instalar Edge-TTS, PyTorch (CPU) y Whisper
         run: |
@@ -76,20 +76,24 @@ jobs:
           python3.12 -m pip install --index-url https://download.pytorch.org/whl/cpu torch
           python3.12 -m pip install openai-whisper
 
-      - name: Caché de navegador HyperFrames
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/hyperframes
-          key: hyperframes-browser-${{ runner.os }}-0.10.80
-
       - name: Caché de modelos Whisper
         uses: actions/cache@v4
         with:
           path: ~/.cache/whisper
           key: whisper-models-${{ runner.os }}-${{ inputs.whisper_model || 'tiny' }}
 
-      - name: Asegurar Chrome headless para HyperFrames
-        run: npx --yes hyperframes@0.10.80 browser ensure
+      - name: Verificar clips MP4 reales (sin fallback a imágenes)
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Clips MP4 presentes en animacion/assets/:"
+          ls -lh animacion/assets/*.mp4
+          for req in escena1.mp4 escena2.mp4 escena3.mp4 escena4.mp4; do
+            if [ ! -f "animacion/assets/$req" ]; then
+              echo "Error: falta el clip obligatorio animacion/assets/$req" >&2
+              exit 1
+            fi
+          done
 
       - name: Detectar guion a renderizar
         id: detectar
@@ -117,17 +121,18 @@ jobs:
           echo "slug=$SLUG" >> "$GITHUB_OUTPUT"
           echo "Seleccionado: $GUION (slug: $SLUG)"
 
-      - name: Ejecutar pipeline completo
+      - name: Ejecutar pipeline completo solo-MP4
         env:
           GUION_PATH: ${{ steps.detectar.outputs.guion }}
           VOZ: ${{ inputs.voz || 'es-ES-AlvaroNeural' }}
           WHISPER_MODEL: ${{ inputs.whisper_model || 'tiny' }}
-          NO_BROWSER_GPU: "1"
-          RESOLUTION: "portrait"
+          KEEP_CLIP_AUDIO: ${{ inputs.keep_clip_audio && '1' || '0' }}
           FPS: "30"
-          HYPERFRAMES_VERSION: "0.10.80"
+          XFADE_SEC: "0.35"
+          SUB_MARGIN_V: "44"
+          SUB_FONT_SIZE: "10"
         run: |
-          chmod +x ./generar_video.sh
+          chmod +x ./generar_video.sh ./animacion/montar_clips.py
           ./generar_video.sh "$GUION_PATH"
 
       - name: Subir video_final.mp4 como Artifact descargable
@@ -138,5 +143,6 @@ jobs:
             salida/video_final.mp4
             salida/voz.mp3
             salida/voz.srt
+            salida/clips_usados.json
           retention-days: 30
           if-no-files-found: error

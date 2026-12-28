@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Pipeline automático de vídeo vertical (Instagram Reels 1080x1920, 9:16):
-#   1. Edge-TTS    -> salida/voz.mp3
-#   2. Whisper     -> salida/voz.srt
-#   3. HyperFrames -> salida/animacion.mp4
-#   4. FFmpeg      -> salida/video_final.mp4
+# Pipeline automático de vídeo vertical (Instagram Reels 1080x1920, 9:16) SOLO MP4:
+#   1. Edge-TTS                    -> salida/voz.mp3
+#   2. Whisper                     -> salida/voz.srt
+#   3. animacion/montar_clips.py   -> salida/animacion.mp4 (EXCLUSIVAMENTE .mp4 de animacion/assets/)
+#   4. FFmpeg                      -> salida/video_final.mp4 (voz + música opcional + subtítulos Reels)
+#
+# Sin fallback a imágenes estáticas (.jpg, .jpeg, .png, .webp) ni a plantillas HTML/HyperFrames.
 #
 # Uso:
-#   ./generar_video.sh guiones/guion2.txt
-#   VOZ=es-ES-ElviraNeural ./generar_video.sh guiones/guion2.txt
+#   ./generar_video.sh guiones/reel_maquillaje_lujo.txt
+#   VOZ=es-ES-ElviraNeural ./generar_video.sh guiones/reel_maquillaje_lujo.txt
+#   MUSIC_FILE=animacion/assets/musica.mp3 ./generar_video.sh guiones/reel_maquillaje_lujo.txt
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
@@ -17,8 +20,13 @@ cd "$ROOT_DIR"
 VOZ="${VOZ:-es-ES-AlvaroNeural}"
 WHISPER_MODEL="${WHISPER_MODEL:-tiny}"
 FPS="${FPS:-30}"
-RESOLUTION="${RESOLUTION:-portrait}"
-HYPERFRAMES_VERSION="${HYPERFRAMES_VERSION:-0.10.80}"
+XFADE_SEC="${XFADE_SEC:-0.35}"
+REQUIRED_CLIPS="${REQUIRED_CLIPS:-escena1.mp4,escena2.mp4,escena3.mp4,escena4.mp4}"
+KEEP_CLIP_AUDIO="${KEEP_CLIP_AUDIO:-0}"
+CLIP_AUDIO_VOLUME="${CLIP_AUDIO_VOLUME:-0.15}"
+MUSIC_VOLUME="${MUSIC_VOLUME:-0.12}"
+SUB_MARGIN_V="${SUB_MARGIN_V:-44}"
+SUB_FONT_SIZE="${SUB_FONT_SIZE:-10}"
 
 if command -v python3.12 >/dev/null 2>&1; then
   PYTHON_BIN="${PYTHON_BIN:-python3.12}"
@@ -30,7 +38,8 @@ fi
 if [ -z "${HYPERFRAMES_FFPROBE_PATH:-}" ] && [ -x "$HOME/bin/ffprobe" ]; then
   export HYPERFRAMES_FFPROBE_PATH="$HOME/bin/ffprobe"
 fi
-FFPROBE_BIN="${HYPERFRAMES_FFPROBE_PATH:-ffprobe}"
+export FFPROBE_BIN="${HYPERFRAMES_FFPROBE_PATH:-${FFPROBE_BIN:-ffprobe}}"
+export FFMPEG_BIN="${FFMPEG_BIN:-ffmpeg}"
 
 # Determinar el guion de entrada
 if [ "${1:-}" != "" ]; then
@@ -44,11 +53,23 @@ if [ -z "$GUION" ] || [ ! -f "$GUION" ]; then
   exit 1
 fi
 
+# Verificación preventiva estricta: ningún clip obligatorio puede faltar.
+echo "==> Verificando clips MP4 reales en animacion/assets/ (ignorando cualquier imagen estática)..."
+IFS=',' read -r -a REQ_ARRAY <<< "$REQUIRED_CLIPS"
+for req_name in "${REQ_ARRAY[@]}"; do
+  req_trimmed="$(echo "$req_name" | xargs)"
+  if [ ! -f "animacion/assets/$req_trimmed" ]; then
+    echo "Error: falta el clip obligatorio 'animacion/assets/$req_trimmed'." >&2
+    echo "       Este pipeline usa EXCLUSIVAMENTE archivos .mp4 en animacion/assets/ y no admite fallback a .jpg/.jpeg/.png/.webp ni a HTML." >&2
+    exit 1
+  fi
+done
+
 echo "==> Guion: $GUION"
-echo "==> Voz: $VOZ | Whisper: $WHISPER_MODEL | Formato: $RESOLUTION (${FPS}fps)"
+echo "==> Voz: $VOZ | Whisper: $WHISPER_MODEL | Salida: 1080x1920 @ ${FPS}fps | xfade: ${XFADE_SEC}s"
 
 mkdir -p salida
-rm -f salida/voz.mp3 salida/voz.srt salida/animacion.mp4 salida/video_final.mp4
+rm -f salida/voz.mp3 salida/voz.srt salida/animacion.mp4 salida/video_final.mp4 salida/clips_usados.json
 rm -rf salida/_hf_build
 
 # 1. Voz (Edge-TTS)
@@ -59,119 +80,128 @@ echo "==> [1/4] Generando voz con Edge-TTS..."
   --write-media salida/voz.mp3
 
 DURACION="$("$FFPROBE_BIN" -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 salida/voz.mp3)"
-echo "    Duración del audio: ${DURACION}s"
+TARGET_DUR="$("$PYTHON_BIN" -c "import sys; print(round(float(sys.argv[1]) + 0.15, 3))" "$DURACION")"
+echo "    Duración de voz: ${DURACION}s | Duración objetivo vídeo: ${TARGET_DUR}s"
 
-# 2. Subtítulos (Whisper)
+# 2. Subtítulos (Whisper, ajustados a 2 líneas cortas para Reels 9:16)
 echo "==> [2/4] Generando subtítulos SRT con Whisper..."
 "$PYTHON_BIN" -m whisper salida/voz.mp3 \
   --language Spanish \
   --model "$WHISPER_MODEL" \
   --output_format srt \
+  --word_timestamps True \
+  --max_line_width 28 \
+  --max_line_count 2 \
   --output_dir salida/
 
-# 3. Preparar copia temporal de animacion/ ajustando duración al audio (sin ensuciar git)
-echo "==> [3/4] Renderizando animación vertical (1080x1920) con HyperFrames..."
-mkdir -p salida/_hf_build
-for item in index.html hyperframes.json meta.json package.json assets compositions; do
-  if [ -e "animacion/$item" ]; then
-    cp -R "animacion/$item" "salida/_hf_build/$item"
-  fi
-done
+# 3. Montaje estricto solo-MP4 (normalización 1080x1920, 30 fps, yuv420p + xfade)
+echo "==> [3/4] Montando clips .mp4 de animacion/assets/ (sin imágenes ni HyperFrames)..."
+MONTAR_ARGS=(
+  --assets-dir "animacion/assets"
+  --output "salida/animacion.mp4"
+  --target-duration "$TARGET_DUR"
+  --fps "$FPS"
+  --xfade "$XFADE_SEC"
+  --required-clips "$REQUIRED_CLIPS"
+  --manifest "salida/clips_usados.json"
+)
+if [ "$KEEP_CLIP_AUDIO" = "1" ]; then
+  MONTAR_ARGS+=(--keep-clip-audio)
+fi
+"$PYTHON_BIN" animacion/montar_clips.py "${MONTAR_ARGS[@]}"
 
-# Si el audio dura más que la duración base de animacion/index.html, extender #root y
-# los clips que llegaban al final para que no se corte la locución al unir con FFmpeg.
-"$PYTHON_BIN" - "$DURACION" "salida/_hf_build/index.html" <<'PY'
-import re
+# Auditoría automática: confirmar que clips_usados.json solo contiene archivos .mp4 reales.
+"$PYTHON_BIN" - salida/clips_usados.json <<'PY'
+import json
 import sys
 from pathlib import Path
 
-audio_dur = float(sys.argv[1])
-target_dur = round(audio_dur + 0.05, 3)
-index_path = Path(sys.argv[2])
-html = index_path.read_text(encoding="utf-8")
-
-root_match = re.search(r'(id="root"[^>]*data-duration=")([0-9.]+)(")', html)
-if not root_match:
-    print("    Aviso: no se encontró data-duration en #root; se conserva la duración original.")
-    sys.exit(0)
-
-orig_dur = float(root_match.group(2))
-print(f"    Duración base HTML: {orig_dur}s -> Duración objetivo: {target_dur}s")
-
-if target_dur > orig_dur:
-    def extend_clip(match):
-        prefix, start_s, mid, dur_s, suffix = match.groups()
-        start = float(start_s)
-        dur = float(dur_s)
-        if abs((start + dur) - orig_dur) < 0.25:
-            new_dur = round(target_dur - start, 3)
-            return f"{prefix}{start_s}{mid}{new_dur}{suffix}"
-        return match.group(0)
-
-    # Extender #root
-    html = re.sub(
-        r'(id="root"[^>]*data-duration=")([0-9.]+)(")',
-        lambda m: f"{m.group(1)}{target_dur}{m.group(3)}",
-        html,
-        count=1,
-    )
-    # Extender clips que terminaban al final del timeline
-    html = re.sub(
-        r'(data-start=")([0-9.]+)("\s+data-duration=")([0-9.]+)(")',
-        extend_clip,
-        html,
-    )
-    # Mantener viva la línea de tiempo GSAP hasta target_dur
-    hold_snippet = (
-        f'tl.to({{}}, {{ duration: {round(target_dur - orig_dur, 3)} }}, {orig_dur});\n'
-        '      window.__timelines["main"] = tl;'
-    )
-    html = html.replace('window.__timelines["main"] = tl;', hold_snippet, 1)
-    index_path.write_text(html, encoding="utf-8")
+manifest = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+clips = manifest.get("clips_used", [])
+if not clips:
+    print("Error de auditoría: no se registró ningún clip MP4.", file=sys.stderr)
+    sys.exit(1)
+for c in clips:
+    low = c.lower()
+    if not low.endswith(".mp4") or any(low.endswith(ext) for ext in (".jpg", ".jpeg", ".png", ".webp", ".gif")):
+        print(f"Error de auditoría: archivo no-MP4 detectado en el montaje: {c}", file=sys.stderr)
+        sys.exit(1)
+print(f"    Auditoría OK: {len(clips)} clip(s) MP4 reales verificados (0 imágenes estáticas).")
 PY
 
-RENDER_ARGS=(
-  --resolution "$RESOLUTION"
-  --fps "$FPS"
-  --output ../animacion.mp4
-)
-if [ "${NO_BROWSER_GPU:-0}" = "1" ] || [ "$(uname -s)" = "Linux" ]; then
-  RENDER_ARGS+=(--no-browser-gpu)
+# Detectar música de fondo opcional (nunca obligatoria)
+BGM_PATH="${MUSIC_FILE:-}"
+if [ -z "$BGM_PATH" ]; then
+  for candidate in \
+    animacion/assets/musica.mp3 animacion/assets/musica.wav animacion/assets/musica.m4a \
+    animacion/assets/bgm.mp3 animacion/assets/bgm.wav animacion/assets/bgm.m4a; do
+    if [ -f "$candidate" ]; then
+      BGM_PATH="$candidate"
+      break
+    fi
+  done
 fi
 
-(
-  cd salida/_hf_build
-  npx --yes "hyperframes@${HYPERFRAMES_VERSION}" render "${RENDER_ARGS[@]}"
-)
-
-# 4. Montaje final (FFmpeg) con subtítulos quemados en zona segura de Reels
-echo "==> [4/4] Montando salida/video_final.mp4 con FFmpeg..."
+# 4. Montaje final (FFmpeg): voz Edge-TTS + audio opcional + subtítulos Reels (MarginV alto)
+echo "==> [4/4] Generando salida/video_final.mp4 con FFmpeg..."
 if [ "$(uname -s)" = "Darwin" ]; then
   SUB_FONT="Arial"
 else
   SUB_FONT="DejaVu Sans"
 fi
 
-ffmpeg -y \
-  -i salida/animacion.mp4 \
-  -i salida/voz.mp3 \
-  -vf "subtitles=salida/voz.srt:force_style='FontName=${SUB_FONT},FontSize=11,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H000B080B,BackColour=&HAA0B080B,BorderStyle=3,Outline=1,Shadow=0,MarginV=34,MarginL=22,MarginR=22,Alignment=2'" \
-  -c:v libx264 \
-  -preset medium \
-  -crf 18 \
-  -pix_fmt yuv420p \
-  -c:a aac \
-  -b:a 128k \
-  -ar 48000 \
-  -shortest \
-  -movflags +faststart \
-  salida/video_final.mp4
+SUB_FILTER="subtitles=salida/voz.srt:force_style='FontName=${SUB_FONT},FontSize=${SUB_FONT_SIZE},Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H000B080B,BackColour=&H990B080B,BorderStyle=3,Outline=1,Shadow=0,MarginV=${SUB_MARGIN_V},MarginL=12,MarginR=12,Alignment=2'"
+FADE_OUT_START="$("$PYTHON_BIN" -c "import sys; print(max(0.0, round(float(sys.argv[1]) - 1.2, 3)))" "$DURACION")"
 
-rm -rf salida/_hf_build
+if [ -n "$BGM_PATH" ] && [ -f "$BGM_PATH" ]; then
+  echo "    Música de fondo detectada: $BGM_PATH (volumen=${MUSIC_VOLUME}, sin pisar la voz)"
+  if [ "$KEEP_CLIP_AUDIO" = "1" ]; then
+    AUDIO_FILTER="[0:a]volume=${CLIP_AUDIO_VOLUME}[amb];[1:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=1.0[voz];[2:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${MUSIC_VOLUME},afade=t=out:st=${FADE_OUT_START}:d=1.2[bgm];[voz][bgm][amb]amix=inputs=3:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]"
+  else
+    AUDIO_FILTER="[1:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=1.0[voz];[2:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${MUSIC_VOLUME},afade=t=out:st=${FADE_OUT_START}:d=1.2[bgm];[voz][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]"
+  fi
+  "$FFMPEG_BIN" -y -hide_banner \
+    -i salida/animacion.mp4 \
+    -i salida/voz.mp3 \
+    -stream_loop -1 -i "$BGM_PATH" \
+    -filter_complex "[0:v]${SUB_FILTER}[vout];${AUDIO_FILTER}" \
+    -map "[vout]" -map "[aout]" \
+    -c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p -r "$FPS" \
+    -c:a aac -b:a 128k -ar 48000 -ac 2 \
+    -t "$TARGET_DUR" \
+    -movflags +faststart \
+    salida/video_final.mp4
+else
+  echo "    Sin música de fondo adicional (opcional: añade animacion/assets/musica.mp3 o usa MUSIC_FILE)."
+  if [ "$KEEP_CLIP_AUDIO" = "1" ]; then
+    AUDIO_FILTER="[0:a]volume=${CLIP_AUDIO_VOLUME}[amb];[1:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=1.0[voz];[voz][amb]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]"
+    "$FFMPEG_BIN" -y -hide_banner \
+      -i salida/animacion.mp4 \
+      -i salida/voz.mp3 \
+      -filter_complex "[0:v]${SUB_FILTER}[vout];${AUDIO_FILTER}" \
+      -map "[vout]" -map "[aout]" \
+      -c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p -r "$FPS" \
+      -c:a aac -b:a 128k -ar 48000 -ac 2 \
+      -t "$TARGET_DUR" \
+      -movflags +faststart \
+      salida/video_final.mp4
+  else
+    "$FFMPEG_BIN" -y -hide_banner \
+      -i salida/animacion.mp4 \
+      -i salida/voz.mp3 \
+      -vf "$SUB_FILTER" \
+      -map 0:v:0 -map 1:a:0 \
+      -c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p -r "$FPS" \
+      -c:a aac -b:a 128k -ar 48000 -ac 2 \
+      -t "$TARGET_DUR" \
+      -movflags +faststart \
+      salida/video_final.mp4
+  fi
+fi
 
 echo "==> Listo: salida/video_final.mp4"
 "$FFPROBE_BIN" -v error \
-  -show_entries format=duration,size:stream=codec_name,codec_type,width,height,r_frame_rate \
+  -show_entries format=duration,size:stream=codec_name,codec_type,width,height,r_frame_rate,pix_fmt \
   -of default=noprint_wrappers=1 \
   salida/video_final.mp4
-ls -lh salida/voz.mp3 salida/voz.srt salida/animacion.mp4 salida/video_final.mp4
+ls -lh salida/voz.mp3 salida/voz.srt salida/animacion.mp4 salida/video_final.mp4 salida/clips_usados.json

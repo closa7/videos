@@ -1,0 +1,71 @@
+{
+  "project": "reel_maquillaje_lujo",
+  "mode": "mp4_only",
+  "guion": "guiones/reel_maquillaje_lujo.txt",
+  "format": {
+    "width": 1080,
+    "height": 1920,
+    "aspect_ratio": "9:16",
+    "fps": 30,
+    "pix_fmt": "yuv420p",
+    "audio_codec": "aac",
+    "audio_sample_rate": 48000,
+    "audio_channels": 2
+  },
+  "transition": {
+    "type": "fade",
+    "duration_sec": 0.35
+  },
+  "subtitles": {
+    "margin_v": 44,
+    "margin_lr": 12,
+    "font_size": 10,
+    "alignment": 2,
+    "max_line_width": 28,
+    "max_line_count": 2
+  },
+  "ignored_extensions": [
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".webp",
+    ".gif",
+    ".bmp",
+    ".svg",
+    ".avif"
+  ],
+  "scenes": [
+    {
+      "id": "escena_1_gancho",
+      "order": 1,
+      "label": "Gancho",
+      "clip_path": "animacion/assets/escena1.mp4",
+      "required": true,
+      "description": "Primer plano de la modelo con piel luminosa mirando a cámara y presentando el frasco de base en cristal esmerilado y dorado cepillado."
+    },
+    {
+      "id": "escena_2_texturas",
+      "order": 2,
+      "label": "Texturas",
+      "clip_path": "animacion/assets/escena2.mp4",
+      "required": true,
+      "description": "Plano detalle de swatches en el dorso de la mano y reflejos dorados."
+    },
+    {
+      "id": "escena_3_aplicacion",
+      "order": 3,
+      "label": "Aplicación",
+      "clip_path": "animacion/assets/escena3.mp4",
+      "required": true,
+      "description": "Aplicación de labial satinado y toque de iluminador con movimiento suave."
+    },
+    {
+      "id": "escena_4_cierre",
+      "order": 4,
+      "label": "Cierre",
+      "clip_path": "animacion/assets/escena4.mp4",
+      "required": true,
+      "description": "Plano medio con el estuche principal y espacio libre abajo (margen amplio para subtítulos)."
+    }
+  ]
+}
