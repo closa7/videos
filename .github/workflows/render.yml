@@ -1,0 +1,142 @@
+name: Renderizar Video (Reels 9:16)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "guiones/**"
+      - "animacion/**"
+      - "generar_video.sh"
+      - ".github/workflows/render.yml"
+  workflow_dispatch:
+    inputs:
+      guion:
+        description: "Ruta del guion (ej. guiones/guion2.txt). Vacío = el más reciente."
+        required: false
+        type: string
+      voz:
+        description: "Voz de Edge-TTS"
+        required: false
+        default: "es-ES-AlvaroNeural"
+        type: choice
+        options:
+          - es-ES-AlvaroNeural
+          - es-ES-ElviraNeural
+          - es-MX-DaliaNeural
+          - es-MX-JorgeNeural
+      whisper_model:
+        description: "Modelo de Whisper para subtítulos"
+        required: false
+        default: "tiny"
+        type: choice
+        options:
+          - tiny
+          - base
+          - small
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-video-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  render:
+    name: Generar video_final.mp4
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Instalar FFmpeg, fuentes y utilidades del sistema
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core unzip
+
+      - name: Instalar Edge-TTS, PyTorch (CPU) y Whisper
+        run: |
+          python3.12 -m pip install --upgrade pip
+          python3.12 -m pip install edge-tts
+          python3.12 -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python3.12 -m pip install openai-whisper
+
+      - name: Caché de navegador HyperFrames
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/hyperframes
+          key: hyperframes-browser-${{ runner.os }}-0.10.80
+
+      - name: Caché de modelos Whisper
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/whisper
+          key: whisper-models-${{ runner.os }}-${{ inputs.whisper_model || 'tiny' }}
+
+      - name: Asegurar Chrome headless para HyperFrames
+        run: npx --yes hyperframes@0.10.80 browser ensure
+
+      - name: Detectar guion a renderizar
+        id: detectar
+        shell: bash
+        env:
+          INPUT_GUION: ${{ inputs.guion }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          GUION="$INPUT_GUION"
+          if [ -z "$GUION" ] && [ "$EVENT_NAME" = "push" ]; then
+            GUION="$(git diff --name-only --diff-filter=ACMR HEAD~1 HEAD -- 'guiones/*.txt' 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$GUION" ]; then
+            GUION="$(git log -n 1 --pretty=format: --name-only -- 'guiones/*.txt' 2>/dev/null | grep '\.txt$' | head -n 1 || true)"
+          fi
+          if [ -z "$GUION" ]; then
+            GUION="$(ls -t guiones/*.txt 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$GUION" ] || [ ! -f "$GUION" ]; then
+            echo "Error: no se encontró ningún guion válido en guiones/." >&2
+            exit 1
+          fi
+          SLUG="$(basename "$GUION" .txt)"
+          echo "guion=$GUION" >> "$GITHUB_OUTPUT"
+          echo "slug=$SLUG" >> "$GITHUB_OUTPUT"
+          echo "Seleccionado: $GUION (slug: $SLUG)"
+
+      - name: Ejecutar pipeline completo
+        env:
+          GUION_PATH: ${{ steps.detectar.outputs.guion }}
+          VOZ: ${{ inputs.voz || 'es-ES-AlvaroNeural' }}
+          WHISPER_MODEL: ${{ inputs.whisper_model || 'tiny' }}
+          NO_BROWSER_GPU: "1"
+          RESOLUTION: "portrait"
+          FPS: "30"
+          HYPERFRAMES_VERSION: "0.10.80"
+        run: |
+          chmod +x ./generar_video.sh
+          ./generar_video.sh "$GUION_PATH"
+
+      - name: Subir video_final.mp4 como Artifact descargable
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-final-${{ steps.detectar.outputs.slug }}-${{ github.run_number }}
+          path: |
+            salida/video_final.mp4
+            salida/voz.mp3
+            salida/voz.srt
+          retention-days: 30
+          if-no-files-found: error
