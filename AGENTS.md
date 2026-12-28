@@ -13,3 +13,7 @@ Cuando te pida generar un vídeo desde un guion en `guiones/`, ejecuta SIEMPRE e
 
 4. **Montaje final (FFmpeg):**
    Une `salida/animacion.mp4` con `salida/voz.mp3` y quema los subtítulos `salida/voz.srt` en `salida/video_final.mp4`.
+
+## macOS Intel (x86_64) - ffprobe
+- ffprobe esta en ~/bin/ffprobe (sin cuarentena Gatekeeper).
+- Al renderizar con HyperFrames desde animacion/, usar HYPERFRAMES_FFPROBE_PATH="$HOME/bin/ffprobe".
