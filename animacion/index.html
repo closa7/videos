@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="es" data-resolution="landscape">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      :root {
+        --bg-deep: #070b14;
+        --bg-mid: #0f172a;
+        --ink: #f8fafc;
+        --ink-muted: #94a3b8;
+        --cyan: #38bdf8;
+        --indigo: #818cf8;
+        --emerald: #34d399;
+        --font-display: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+          "Helvetica Neue", "DejaVu Sans", sans-serif;
+      }
+
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--bg-deep);
+        font-family: var(--font-display);
+      }
+
+      #root {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: radial-gradient(
+            circle at 22% 20%,
+            rgba(56, 189, 248, 0.16),
+            transparent 44%
+          ),
+          radial-gradient(
+            circle at 78% 28%,
+            rgba(129, 140, 248, 0.18),
+            transparent 46%
+          ),
+          linear-gradient(155deg, #070b14 0%, #0d1526 55%, #070a12 100%);
+      }
+
+      .clip {
+        position: absolute;
+        inset: 0;
+      }
+
+      /* Subtle architectural grid */
+      #bg-grid {
+        background-image: linear-gradient(
+            rgba(148, 163, 184, 0.06) 1px,
+            transparent 1px
+          ),
+          linear-gradient(
+            90deg,
+            rgba(148, 163, 184, 0.06) 1px,
+            transparent 1px
+          );
+        background-size: 96px 96px;
+        mask-image: radial-gradient(
+          ellipse 78% 72% at 50% 42%,
+          #000 35%,
+          transparent 100%
+        );
+        -webkit-mask-image: radial-gradient(
+          ellipse 78% 72% at 50% 42%,
+          #000 35%,
+          transparent 100%
+        );
+      }
+
+      .orb {
+        position: absolute;
+        border-radius: 9999px;
+        filter: blur(80px);
+        opacity: 0.45;
+      }
+
+      #orb-cyan {
+        width: 560px;
+        height: 560px;
+        top: -120px;
+        left: 140px;
+        background: rgba(56, 189, 248, 0.35);
+      }
+
+      #orb-indigo {
+        width: 620px;
+        height: 620px;
+        top: 60px;
+        right: 120px;
+        background: rgba(129, 140, 248, 0.32);
+      }
+
+      /* Bottom safe vignette for burned-in SRT subtitles */
+      #subtitle-safe-fade {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 260px;
+        background: linear-gradient(
+          to top,
+          rgba(5, 8, 15, 0.85) 0%,
+          rgba(5, 8, 15, 0.35) 55%,
+          transparent 100%
+        );
+        pointer-events: none;
+      }
+
+      /* Main content container shifted slightly upward to leave space for SRT captions */
+      #stage {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 0 120px 190px 120px;
+        z-index: 2;
+      }
+
+      #badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 14px;
+        padding: 14px 32px;
+        border-radius: 9999px;
+        border: 1px solid rgba(56, 189, 248, 0.4);
+        background: rgba(15, 23, 42, 0.72);
+        color: var(--cyan);
+        font-size: 28px;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        margin-bottom: 34px;
+      }
+
+      #badge-dot {
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: var(--emerald);
+        box-shadow: 0 0 16px var(--emerald);
+      }
+
+      #title-wrap {
+        text-align: center;
+        margin-bottom: 52px;
+      }
+
+      .hero-line {
+        font-size: 112px;
+        font-weight: 800;
+        line-height: 1.04;
+        letter-spacing: -0.035em;
+        color: var(--ink);
+      }
+
+      #title-accent {
+        background: linear-gradient(90deg, #38bdf8 0%, #818cf8 55%, #c084fc 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+
+      #steps-row {
+        display: flex;
+        align-items: stretch;
+        justify-content: center;
+        gap: 28px;
+        width: 100%;
+        max-width: 1580px;
+        margin-bottom: 42px;
+      }
+
+      .step-card {
+        flex: 1;
+        padding: 28px 30px;
+        border-radius: 22px;
+        background: rgba(15, 23, 42, 0.78);
+        border: 1px solid rgba(148, 163, 184, 0.24);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .step-num {
+        font-size: 28px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        color: var(--cyan);
+      }
+
+      .step-name {
+        font-size: 40px;
+        font-weight: 800;
+        color: var(--ink);
+        letter-spacing: -0.02em;
+      }
+
+      .step-desc {
+        font-size: 28px;
+        color: var(--ink-muted);
+      }
+
+      #progress-track {
+        width: 100%;
+        max-width: 1580px;
+        height: 10px;
+        border-radius: 9999px;
+        background: rgba(148, 163, 184, 0.18);
+        overflow: hidden;
+      }
+
+      #progress-fill {
+        width: 100%;
+        height: 100%;
+        border-radius: 9999px;
+        background: linear-gradient(90deg, #38bdf8 0%, #818cf8 55%, #34d399 100%);
+        transform-origin: left center;
+        transform: scaleX(0);
+      }
+
+      /* Accent corner bars */
+      .corner-ring {
+        position: absolute;
+        width: 340px;
+        height: 340px;
+        border-radius: 50%;
+        border: 1px solid rgba(56, 189, 248, 0.18);
+        pointer-events: none;
+      }
+
+      #ring-1 {
+        top: -130px;
+        right: -110px;
+      }
+
+      #ring-2 {
+        bottom: 40px;
+        left: -150px;
+        border-color: rgba(129, 140, 248, 0.16);
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="4.464"
+      data-width="1920"
+      data-height="1080"
+    >
+      <div
+        id="bg-layer"
+        class="clip"
+        data-start="0"
+        data-duration="4.464"
+        data-track-index="0"
+      >
+        <div id="bg-grid" class="clip"></div>
+        <div id="orb-cyan" class="orb" data-layout-allow-overflow></div>
+        <div id="orb-indigo" class="orb" data-layout-allow-overflow></div>
+        <div id="ring-1" class="corner-ring" data-layout-allow-overflow></div>
+        <div id="ring-2" class="corner-ring" data-layout-allow-overflow></div>
+        <div id="subtitle-safe-fade"></div>
+      </div>
+
+      <div
+        id="stage"
+        class="clip"
+        data-start="0"
+        data-duration="4.464"
+        data-track-index="1"
+      >
+        <div id="badge">
+          <span id="badge-dot"></span>
+          <span>Pipeline activo</span>
+        </div>
+
+        <div id="title-wrap">
+          <div id="title-line-1" class="hero-line">Fábrica de Vídeos</div>
+          <div id="title-accent" class="hero-line">Automática</div>
+        </div>
+
+        <div id="steps-row">
+          <div id="step-1" class="step-card">
+            <span class="step-num">01</span>
+            <span class="step-name">Edge-TTS</span>
+            <span class="step-desc">Voz neural</span>
+          </div>
+          <div id="step-2" class="step-card">
+            <span class="step-num">02</span>
+            <span class="step-name">Whisper</span>
+            <span class="step-desc">Subtítulos SRT</span>
+          </div>
+          <div id="step-3" class="step-card">
+            <span class="step-num">03</span>
+            <span class="step-name">HyperFrames</span>
+            <span class="step-desc">Animación HTML</span>
+          </div>
+          <div id="step-4" class="step-card">
+            <span class="step-num">04</span>
+            <span class="step-name">FFmpeg</span>
+            <span class="step-desc">Montaje final</span>
+          </div>
+        </div>
+
+        <div id="progress-track">
+          <div id="progress-fill"></div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      // Gentle ambient motion across the full 4.464s duration
+      tl.fromTo(
+        "#orb-cyan",
+        { x: -40, y: 20, scale: 0.95 },
+        { x: 110, y: 70, scale: 1.08, duration: 4.464, ease: "none" },
+        0
+      );
+      tl.fromTo(
+        "#orb-indigo",
+        { x: 30, y: -20, scale: 1.05 },
+        { x: -120, y: 60, scale: 0.92, duration: 4.464, ease: "none" },
+        0
+      );
+      tl.fromTo(
+        "#ring-1",
+        { rotation: 0, scale: 0.92 },
+        { rotation: 35, scale: 1.08, duration: 4.464, ease: "none" },
+        0
+      );
+      tl.fromTo(
+        "#ring-2",
+        { rotation: 0, scale: 1.02 },
+        { rotation: -28, scale: 0.9, duration: 4.464, ease: "none" },
+        0
+      );
+
+      // Opening badge + pulse
+      tl.fromTo(
+        "#badge",
+        { opacity: 0, y: -24, scale: 0.94 },
+        { opacity: 1, y: 0, scale: 1, duration: 0.42, ease: "power3.out" },
+        0.05
+      );
+      tl.fromTo(
+        "#badge-dot",
+        { scale: 1, opacity: 1 },
+        {
+          scale: 1.45,
+          opacity: 0.65,
+          duration: 0.65,
+          repeat: 5,
+          yoyo: true,
+          ease: "sine.inOut",
+        },
+        0.35
+      );
+
+      // Hero headline entrance
+      tl.fromTo(
+        "#title-line-1",
+        { opacity: 0, y: 42, scale: 0.97 },
+        { opacity: 1, y: 0, scale: 1, duration: 0.55, ease: "power4.out" },
+        0.16
+      );
+      tl.fromTo(
+        "#title-accent",
+        { opacity: 0, y: 46, scale: 0.96 },
+        { opacity: 1, y: 0, scale: 1, duration: 0.58, ease: "power4.out" },
+        0.32
+      );
+
+      // Sequenced 4-stage pipeline cards (last card appears at 1.95s -> >2.5s on screen)
+      const stepTimes = [0.6, 1.05, 1.5, 1.95];
+      stepTimes.forEach((t, i) => {
+        const id = `#step-${i + 1}`;
+        tl.fromTo(
+          id,
+          { opacity: 0, y: 34, scale: 0.92 },
+          { opacity: 1, y: 0, scale: 1, duration: 0.5, ease: "back.out(1.5)" },
+          t
+        );
+      });
+
+      // Continuous progress bar synced to voiceover duration
+      tl.fromTo(
+        "#progress-fill",
+        { scaleX: 0 },
+        { scaleX: 1, duration: 4.1, ease: "power1.inOut" },
+        0.15
+      );
+
+      // Gentle hold and subtle clean finish before cut
+      tl.to(
+        "#stage",
+        { opacity: 0.92, scale: 1.01, duration: 0.32, ease: "power1.in" },
+        4.14
+      );
+
+      window.__timelines["main"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>
